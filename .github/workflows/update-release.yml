@@ -1,0 +1,33 @@
+name: Refresh release information
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: refresh-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  update-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the website
+        uses: actions/checkout@v7
+
+      - name: Compare DistroWatch and SourceForge
+        run: python3 scripts/update_release.py
+
+      - name: Publish updated release metadata
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add release.json
+          if ! git diff --cached --quiet; then
+            git commit -m "Refresh latest ISO release information"
+            git push
+          fi

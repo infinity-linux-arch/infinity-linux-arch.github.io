@@ -6,6 +6,7 @@
     <meta name="theme-color" content="#05080e" />
     <meta name="description" content="Infinity Linux — a beautifully focused Arch-based operating system." />
     <title>Infinity Linux — Beyond the limit</title>
+    <link rel="icon" type="image/png" href="infinity.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
@@ -23,7 +24,7 @@
           <a href="#install">Install</a>
           <a href="https://github.com/EvansOgala/infinity-linux" target="_blank" rel="noreferrer">GitHub</a>
           <a href="https://infinity-linux-arch.github.io/docs/">Documentation</a>
-          <a href="https://sourceforge.net/projects/infinity-linux/" target="_blank" rel="noreferrer">About</a>
+          <a href="https://sourceforge.net/projects/infinity-linux/" target="_blank" rel="noreferrer">Project</a>
         </div>
         <a class="download-small" href="https://sourceforge.net/projects/infinity-linux/files/latest/download">Download <span>↗</span></a>
       </nav>
@@ -93,20 +94,22 @@
           <li><b>02</b><div><h3>Create a bootable USB</h3><p>Flash the ISO to a USB drive with a tool such as Etcher or Ventoy.</p></div></li>
           <li><b>03</b><div><h3>Boot and install</h3><p>Restart, choose the USB device in your boot menu, and follow the installer.</p></div></li>
         </ol>
-        <div class="release-note"><span>WHAT’S NEW</span><p>Release notes will appear here with the next published update. Follow development on <a href="https://github.com/EvansOgala/infinity-linux" target="_blank" rel="noreferrer">GitHub ↗</a>.</p></div>
+        <section class="release-card" aria-labelledby="release-title" aria-live="polite">
+          <div class="release-card-heading"><div><span class="release-label">LATEST ISO RELEASE</span><h3 id="release-title">Checking for the latest release…</h3></div><a class="release-source" id="release-source" href="https://sourceforge.net/projects/infinity-linux/files/" target="_blank" rel="noreferrer">Fetching release data</a></div>
+          <div class="release-meta" id="release-meta"><span>Version <b>—</b></span><span>Build date <b>—</b></span><span>Download size <b>—</b></span></div>
+          <div class="release-extra" id="release-extra"></div>
+          <div class="release-actions"><a class="button primary" href="https://sourceforge.net/projects/infinity-linux/files/latest/download">Download latest ISO <span>↓</span></a><a class="release-browse" href="https://sourceforge.net/projects/infinity-linux/files/">Browse all files ↗</a></div>
+          <p class="release-footnote" id="release-checked">Release info refreshes automatically.</p>
+        </section>
       </section>
 
       <section class="cta shell">
         <p>YOUR NEXT DESKTOP AWAITS</p><h2>Take the leap.</h2>
-          <div class=" docs-card">
-          <span>📖</span>
-          <p>
-              <b>Official Documentation.</b>
-              Installation guides, troubleshooting,
-              release notes, customization and FAQs.
-              <a href="docs/">Open documentation →</a>
-              </p>
-              </div>
+        <a class="docs-card" href="docs/">
+          <span class="docs-icon" aria-hidden="true">↗</span>
+          <span class="docs-copy"><b>Official documentation</b><small>Installation, troubleshooting, updates, and more.</small></span>
+          <span class="docs-link">Explore guides</span>
+        </a>
         <div class="rolling-warning"><span>!</span><p><b>Rolling release notice.</b> Infinity Linux receives regular updates from Arch’s package repositories. Packages are pushed as soon as they are updated, so update regularly and expect a system that keeps moving forward.</p></div>
         <a class="button primary" href="https://sourceforge.net/projects/infinity-linux/files/latest/download">Download Infinity Linux <span>↓</span></a>
         <!-- Begin  Tag -->
@@ -119,5 +122,44 @@
       </section>
     </main>
     <footer class="shell"><span>© 2026 INFINITY LINUX</span><a href="https://github.com/EvansOgala/infinity-linux" target="_blank" rel="noreferrer">SOURCE CODE ↗</a></footer>
+    <script>
+      (async () => {
+        const title = document.getElementById('release-title');
+        const source = document.getElementById('release-source');
+        const meta = document.getElementById('release-meta');
+        const extra = document.getElementById('release-extra');
+        const checked = document.getElementById('release-checked');
+        try {
+          const response = await fetch(`release.json?refresh=${Date.now()}`, { cache: 'no-store' });
+          if (!response.ok) throw new Error('Release data is not published yet');
+          const release = await response.json();
+          if (!release.version) throw new Error('No release version found');
+          title.textContent = `Infinity Linux ${release.version}`;
+          source.href = release.source === 'distrowatch'
+            ? 'https://distrowatch.com/table.php?distribution=infinity&pkglist=true'
+            : 'https://sourceforge.net/projects/infinity-linux/files/';
+          source.textContent = release.source === 'distrowatch' ? 'DistroWatch' : 'SourceForge fallback';
+          meta.replaceChildren();
+          [['Version', release.version], ['Build date', release.date || 'Not listed'], ['Download size', release.size || 'See SourceForge']].forEach(([label, value]) => {
+            const item = document.createElement('span');
+            const detail = document.createElement('b');
+            item.textContent = `${label} `;
+            detail.textContent = value;
+            item.append(detail);
+            meta.append(item);
+          });
+          const checksum = document.createElement('p');
+          checksum.className = `release-checksum${release.sha256 ? '' : ' unavailable'}`;
+          checksum.textContent = release.sha256 ? `SHA-256  ${release.sha256}` : 'SHA-256 checksum is not listed for this ISO yet.';
+          extra.append(checksum);
+          const checkedAt = new Date(release.updated_at);
+          checked.textContent = `Release details last changed ${Number.isNaN(checkedAt.valueOf()) ? 'recently' : checkedAt.toLocaleString()}. Automated checks run every 15 minutes.`;
+        } catch (error) {
+          title.textContent = 'Latest ISO details are loading';
+          source.textContent = 'Live release lookup';
+          checked.textContent = 'The download link is ready. Release details will appear after the first scheduled check.';
+        }
+      })();
+    </script>
   </body>
 </html>
