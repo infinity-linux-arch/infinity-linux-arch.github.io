@@ -5,7 +5,7 @@ Website for Infinity Linux.
 ## Release information
 
 The release card reads `release.json`. The GitHub Actions workflow checks the
-DistroWatch listing and the SourceForge file listing every 15 minutes. It uses
+DistroWatch listing and the SourceForge release information every 30 minutes. It uses
 the newer version when SourceForge has a release that DistroWatch has not
 listed yet, then commits changed metadata so GitHub Pages can publish it.
 

@@ -153,7 +153,7 @@
           checksum.textContent = release.sha256 ? `SHA-256  ${release.sha256}` : 'SHA-256 checksum is not listed for this ISO yet.';
           extra.append(checksum);
           const checkedAt = new Date(release.updated_at);
-          checked.textContent = `Release details last changed ${Number.isNaN(checkedAt.valueOf()) ? 'recently' : checkedAt.toLocaleString()}. Automated checks run every 15 minutes.`;
+          checked.textContent = `Release details last changed ${Number.isNaN(checkedAt.valueOf()) ? 'recently' : checkedAt.toLocaleString()}. Automated checks run every 30 minutes.`;
         } catch (error) {
           title.textContent = 'Latest ISO details are loading';
           source.textContent = 'Live release lookup';

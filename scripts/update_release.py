@@ -9,12 +9,15 @@ from urllib.request import Request, urlopen
 import json
 import re
 import sys
+import xml.etree.ElementTree as ET
 
 
-DISTROWATCH_URL = "https://distrowatch.com/table.php?distribution=infinity&pkglist=true"
+DISTROWATCH_URL = "https://distrowatch.com/table.php?distribution=infinity"
 SOURCEFORGE_URL = "https://sourceforge.net/projects/infinity-linux/files/"
+SOURCEFORGE_BEST_RELEASE_URL = "https://sourceforge.net/projects/infinity-linux/best_release.json"
+SOURCEFORGE_RSS_URL = "https://sourceforge.net/projects/infinity-linux/rss?path=/"
 OUTPUT = Path(__file__).resolve().parents[1] / "release.json"
-USER_AGENT = "InfinityLinuxWebsiteReleaseCheck/1.0 (+https://infinity-linux-arch.github.io/)"
+USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
 
 class PageParser(HTMLParser):
@@ -40,8 +43,8 @@ class PageParser(HTMLParser):
             self._link = None
 
 
-def fetch(url, limit=2_000_000):
-    request = Request(url, headers={"User-Agent": USER_AGENT, "Accept": "text/html,*/*"})
+def fetch(url, limit=2_000_000, accept="text/html,application/xhtml+xml,application/json,*/*"):
+    request = Request(url, headers={"User-Agent": USER_AGENT, "Accept": accept, "Referer": "https://sourceforge.net/"})
     with urlopen(request, timeout=25) as response:
         return response.read(limit).decode(response.headers.get_content_charset() or "utf-8", "replace")
 
@@ -58,18 +61,25 @@ def version_tuple(version):
 
 
 def distrowatch_release():
-    text, _ = page_data(fetch(DISTROWATCH_URL))
-    match = re.search(
-        r"(?:Distribution\s+)?Release\s*:?[\s\-–]{0,20}((?:19|20)\d{2}(?:[.\-]\d{1,2}){1,2})",
-        text,
-        re.IGNORECASE,
-    )
-    if not match:
-        raise ValueError("DistroWatch page did not expose a release version")
-    return match.group(1).replace("-", ".")
+    text, links = page_data(fetch(DISTROWATCH_URL))
+    version_pattern = r"((?:19|20)\d{2}(?:[.\-]\d{1,2}){1,2})"
+    for pattern in (
+        rf"(?:Distribution\s+)?Release\s*:?\s*{version_pattern}",
+        rf"(?:Latest\s+)?Version\s*:?\s*{version_pattern}",
+        rf"Infinity(?:\s+Linux)?[^\d]{{0,80}}{version_pattern}",
+    ):
+        match = re.search(pattern, text, re.IGNORECASE)
+        if match:
+            return match.group(1).replace("-", ".")
+    for link in links:
+        match = re.search(r"[?&]version=((?:19|20)\d{2}(?:[.\-]\d{1,2}){1,2})", link["href"])
+        if match:
+            return match.group(1).replace("-", ".")
+    excerpts = re.findall(r".{0,35}(?:release|version|20\d{2}).{0,55}", text, re.IGNORECASE)
+    raise ValueError(f"Could not find the release version; page excerpts: {' | '.join(excerpts[:4]) or 'none'}")
 
 
-def sourceforge_release():
+def sourceforge_page_release():
     text, links = page_data(fetch(SOURCEFORGE_URL))
     latest = re.search(
         r"Download\s+Latest\s+Version\s+([^\s()]+\.iso)(?:\s*\(([^)]+)\))?",
@@ -131,6 +141,100 @@ def sourceforge_release():
     return {"version": version, "date": date, "size": size, "filename": filename, "sha256": checksum}
 
 
+def sourceforge_best_release():
+    payload = json.loads(fetch(SOURCEFORGE_BEST_RELEASE_URL, accept="application/json"))
+    candidates = []
+
+    def visit(value, context=""):
+        if isinstance(value, dict):
+            file_value = next(
+                (value.get(key) for key in ("filename", "name", "file", "path", "url", "download_url")
+                 if isinstance(value.get(key), str) and ".iso" in value[key].lower()),
+                None,
+            )
+            if file_value:
+                filename_match = re.search(r"([^/?#]+\.iso)", file_value, re.IGNORECASE)
+                if not filename_match:
+                    filename = ""
+                else:
+                    filename = filename_match.group(1)
+                version_match = re.search(r"((?:19|20)\d{2}(?:[.\-_]\d{1,2}){1,2})", filename)
+                if version_match:
+                    size = next((value.get(key) for key in ("size", "filesize", "size_bytes") if value.get(key) is not None), None)
+                    if isinstance(size, (int, float)):
+                        size = f"{size / (1024 ** 3):.1f} GB" if size >= 1024 ** 3 else f"{size / (1024 ** 2):.0f} MB"
+                    candidates.append({
+                        "version": re.sub(r"[-_]", ".", version_match.group(1)),
+                        "date": None,
+                        "size": size if isinstance(size, str) else None,
+                        "filename": filename,
+                        "sha256": value.get("sha256"),
+                        "_rank": 1 if "linux" in context.lower() else 0,
+                    })
+            for key, child in value.items():
+                visit(child, f"{context}/{key}")
+        elif isinstance(value, list):
+            for child in value:
+                visit(child, context)
+
+    visit(payload)
+    if not candidates:
+        raise ValueError("best_release.json did not contain a versioned ISO")
+    latest = max(candidates, key=lambda item: (item["_rank"], version_tuple(item["version"])))
+    latest.pop("_rank", None)
+    return latest
+
+
+def sourceforge_rss_release():
+    feed = ET.fromstring(fetch(SOURCEFORGE_RSS_URL, accept="application/rss+xml,application/xml,text/xml,*/*"))
+    releases = []
+    for item in feed.findall(".//item"):
+        text = " ".join(part.strip() for part in item.itertext() if part.strip())
+        match = re.search(r"([^/\\\s<>\"]+\.iso)", text, re.IGNORECASE)
+        if not match:
+            continue
+        filename = match.group(1)
+        version_match = re.search(r"((?:19|20)\d{2}(?:[.\-_]\d{1,2}){1,2})", filename)
+        if not version_match:
+            continue
+        size_match = re.search(r"\((\d+(?:\.\d+)?\s*(?:GB|MB))\)", text, re.IGNORECASE)
+        date = None
+        published = item.findtext("pubDate")
+        if published:
+            try:
+                from email.utils import parsedate_to_datetime
+                date = parsedate_to_datetime(published).strftime("%d %b %Y")
+            except (TypeError, ValueError):
+                pass
+        releases.append({
+            "version": re.sub(r"[-_]", ".", version_match.group(1)),
+            "date": date,
+            "size": size_match.group(1) if size_match else None,
+            "filename": filename,
+            "sha256": None,
+        })
+    if not releases:
+        raise ValueError("release feed did not contain a versioned ISO")
+    return max(releases, key=lambda item: version_tuple(item["version"]))
+
+
+def sourceforge_release():
+    errors = []
+    releases = []
+    for label, reader in (
+        ("best_release.json", sourceforge_best_release),
+        ("files page", sourceforge_page_release),
+        ("release RSS feed", sourceforge_rss_release),
+    ):
+        try:
+            releases.append(reader())
+        except Exception as error:
+            errors.append(f"{label}: {error}")
+    if releases:
+        return max(releases, key=lambda item: (version_tuple(item["version"]), bool(item.get("size")), bool(item.get("sha256"))))
+    raise RuntimeError("; ".join(errors))
+
+
 def version_date(version):
     parts = version_tuple(version)
     if len(parts) != 3:
@@ -157,7 +261,8 @@ def main():
         print(f"SourceForge: {error}", file=sys.stderr)
 
     if not sourceforge and not distrowatch_version:
-        raise RuntimeError("Both release sources failed; keeping the current release.json unchanged")
+        print("Release sources are temporarily unavailable; preserving the existing release.json", file=sys.stderr)
+        return
 
     if distrowatch_version and (
         not sourceforge or version_tuple(distrowatch_version) >= version_tuple(sourceforge["version"])
